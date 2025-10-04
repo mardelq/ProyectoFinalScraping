@@ -294,22 +294,28 @@ def load_final_products_task(**context):
         merge_metadata = context['task_instance'].xcom_pull(task_ids='merge_products')
         print(f"Loading final data from merge task: {merge_metadata}")
         
-        final_report = load_final_products()
+        # Call the main function which returns (final_products, load_report, export_paths)
+        _, load_report, export_paths = load_final_products()
+        
+        # Extract data from the load_report
+        summary = load_report.get('load_summary', {})
         
         # Log final load results
         print("Load final products task completed successfully.")
         print("Final Load Results:")
-        print(f"  Final products exported: {final_report.get('total_products', 0)}")
-        print(f"  Output file: {final_report.get('output_file', 'N/A')}")
-        print(f"  Data dictionary: {final_report.get('data_dictionary_file', 'N/A')}")
+        print(f"  Final products exported: {summary.get('unique_products_loaded', 0)}")
+        print(f"  Output file: {export_paths.get('final_csv', 'N/A')}")
+        print(f"  Data dictionary: {export_paths.get('data_dictionary', 'N/A')}")
         
         # Return final metadata
         return {
             'status': 'success',
-            'final_products_count': final_report.get('total_products', 0),
-            'output_file': final_report.get('output_file', ''),
-            'data_dictionary_file': final_report.get('data_dictionary_file', ''),
-            'report_file': final_report.get('report_file', ''),
+            'final_products_count': summary.get('unique_products_loaded', 0),
+            'total_merged_processed': summary.get('total_merged_products', 0),
+            'duplicates_excluded': summary.get('duplicate_products_excluded', 0),
+            'multi_source_products': summary.get('multi_source_products', 0),
+            'output_file': export_paths.get('final_csv', ''),
+            'data_dictionary_file': export_paths.get('data_dictionary', ''),
             'timestamp': datetime.now().isoformat()
         }
         
