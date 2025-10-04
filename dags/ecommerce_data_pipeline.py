@@ -2,7 +2,8 @@
 E-commerce Data Pipeline DAG
 
 This DAG orchestrates the extraction, transformation, validation, and loading
-of e-commerce product data from the FakeStore API.
+of e-commerce product data from both FakeStore API and web scraping sources.
+The pipeline merges data from both sources into a unified final dataset.
 """
 
 from datetime import datetime, timedelta
@@ -21,6 +22,11 @@ sys.path.append(os.path.join(os.path.dirname(__file__), '..', 'src'))
 from extract_fakestore import main as extract_data
 from transform_data import main as transform_data
 from validate_data import main as validate_data
+from scrape_webscraper_io import main as scrape_products
+from transform_scraped_data import main as transform_scraped_data
+from validate_scraped_data import main as validate_scraped_data
+from merge_products import main as merge_products
+from load_final_products import main as load_final_products
 
 # Default arguments for the DAG
 default_args = {
@@ -37,10 +43,10 @@ default_args = {
 dag = DAG(
     'ecommerce_data_pipeline',
     default_args=default_args,
-    description='E-commerce product data pipeline with extract, transform, validate, and load tasks',
+    description='E-commerce product data pipeline with API extraction, web scraping, data merging, and final loading',
     schedule_interval=timedelta(days=1),  # Run daily
     catchup=False,
-    tags=['ecommerce', 'data-pipeline', 'etl'],
+    tags=['ecommerce', 'data-pipeline', 'etl', 'web-scraping'],
 )
 
 
@@ -114,8 +120,8 @@ def validate_task(**context):
         
         # Log validation results
         summary = validation_report['validation_summary']
-        print(f"Validate task completed successfully.")
-        print(f"Validation Results:")
+        print("Validate task completed successfully.")
+        print("Validation Results:")
         print(f"  Total products: {summary['total_products']}")
         print(f"  Valid products: {summary['valid_products']}")
         print(f"  Invalid products: {summary['invalid_products']}")
@@ -140,49 +146,177 @@ def validate_task(**context):
         raise
 
 
-def load_task(**context):
+def scrape_products_task(**context):
     """
-    Load task: Save validated data to final CSV format.
+    Scrape products task: Extract product data from Webscraper.io test site.
     
-    This task creates the final output CSV file with validated data.
-    The actual loading is already handled by the validate_data function,
-    so this task serves as a final checkpoint and summary.
+    This task calls the scrape_webscraper_io.main() function to scrape
+    product data and save it as raw JSON.
     """
     try:
-        # Get metadata from upstream task
-        validate_metadata = context['task_instance'].xcom_pull(task_ids='validate')
-        print(f"Loading data from validate task: {validate_metadata}")
+        products = scrape_products()
         
-        # Verify that the validated data files exist
-        data_dir = Path("data")
-        validated_file = data_dir / "validated_fakestore_products_latest.csv"
-        report_file = data_dir / "validation_report_latest.json"
+        # Log task completion
+        print(f"Scrape products task completed successfully. Scraped {len(products)} products.")
         
-        if not validated_file.exists():
-            raise FileNotFoundError(f"Validated data file not found: {validated_file}")
-        
-        if not report_file.exists():
-            raise FileNotFoundError(f"Validation report file not found: {report_file}")
-        
-        # Log successful completion
-        print(f"Load task completed successfully.")
-        print(f"Final validated data saved to: {validated_file}")
-        print(f"Validation report saved to: {report_file}")
-        print(f"Pipeline processed {validate_metadata['valid_products_count']} valid products")
-        
-        # Return final metadata
+        # Return metadata for downstream tasks
         return {
             'status': 'success',
-            'final_products_count': validate_metadata['valid_products_count'],
-            'validation_pass_rate': validate_metadata['validation_pass_rate'],
-            'output_file': str(validated_file),
-            'report_file': str(report_file),
+            'products_count': len(products),
             'timestamp': datetime.now().isoformat()
         }
         
     except Exception as e:
-        print(f"Load task failed: {str(e)}")
+        print(f"Scrape products task failed: {str(e)}")
         raise
+
+
+def transform_scraped_task(**context):
+    """
+    Transform scraped task: Clean and normalize the scraped data.
+    
+    This task calls the transform_scraped_data.main() function to clean,
+    normalize, and standardize the raw scraped product data.
+    """
+    try:
+        # Get metadata from upstream task
+        scrape_metadata = context['task_instance'].xcom_pull(task_ids='scrape_products')
+        print(f"Processing scraped data from scrape task: {scrape_metadata}")
+        
+        cleaned_products = transform_scraped_data()
+        
+        # Log task completion
+        print(f"Transform scraped task completed successfully. Cleaned {len(cleaned_products)} products.")
+        
+        # Return metadata for downstream tasks
+        return {
+            'status': 'success',
+            'cleaned_products_count': len(cleaned_products),
+            'timestamp': datetime.now().isoformat()
+        }
+        
+    except Exception as e:
+        print(f"Transform scraped task failed: {str(e)}")
+        raise
+
+
+def validate_scraped_task(**context):
+    """
+    Validate scraped task: Perform data quality checks on cleaned scraped data.
+    
+    This task calls the validate_scraped_data.main() function to validate
+    the cleaned scraped data and generate quality reports.
+    """
+    try:
+        # Get metadata from upstream task
+        transform_metadata = context['task_instance'].xcom_pull(task_ids='transform_scraped')
+        print(f"Validating scraped data from transform task: {transform_metadata}")
+        
+        valid_products, validation_report = validate_scraped_data()
+        
+        # Log validation results
+        summary = validation_report['validation_summary']
+        print("Validate scraped task completed successfully.")
+        print("Validation Results:")
+        print(f"  Total products: {summary['total_products']}")
+        print(f"  Valid products: {summary['valid_products']}")
+        print(f"  Invalid products: {summary['invalid_products']}")
+        print(f"  Pass rate: {summary['validation_pass_rate']}%")
+        
+        # Check if validation pass rate meets threshold
+        min_pass_rate = 80.0  # Minimum 80% pass rate
+        if summary['validation_pass_rate'] < min_pass_rate:
+            raise ValueError(f"Validation pass rate {summary['validation_pass_rate']}% is below threshold {min_pass_rate}%")
+        
+        # Return metadata for downstream tasks
+        return {
+            'status': 'success',
+            'valid_products_count': len(valid_products),
+            'validation_pass_rate': summary['validation_pass_rate'],
+            'total_errors': summary['total_errors'],
+            'timestamp': datetime.now().isoformat()
+        }
+        
+    except Exception as e:
+        print(f"Validate scraped task failed: {str(e)}")
+        raise
+
+
+def merge_products_task(**context):
+    """
+    Merge products task: Combine validated data from both API and scraping sources.
+    
+    This task calls the merge_products.main() function to merge validated
+    data from both FakeStore API and scraped sources into a unified dataset.
+    """
+    try:
+        # Get metadata from upstream tasks
+        validate_api_metadata = context['task_instance'].xcom_pull(task_ids='validate')
+        validate_scraped_metadata = context['task_instance'].xcom_pull(task_ids='validate_scraped')
+        
+        print(f"Merging data from API validation: {validate_api_metadata}")
+        print(f"Merging data from scraped validation: {validate_scraped_metadata}")
+        
+        merged_products, merge_report = merge_products()
+        
+        # Log merge results
+        print("Merge products task completed successfully.")
+        print("Merge Results:")
+        print(f"  Total merged products: {len(merged_products)}")
+        print(f"  API products: {merge_report.get('api_products_count', 0)}")
+        print(f"  Scraped products: {merge_report.get('scraped_products_count', 0)}")
+        print(f"  Duplicates removed: {merge_report.get('duplicates_removed', 0)}")
+        
+        # Return metadata for downstream tasks
+        return {
+            'status': 'success',
+            'merged_products_count': len(merged_products),
+            'api_products_count': merge_report.get('api_products_count', 0),
+            'scraped_products_count': merge_report.get('scraped_products_count', 0),
+            'duplicates_removed': merge_report.get('duplicates_removed', 0),
+            'timestamp': datetime.now().isoformat()
+        }
+        
+    except Exception as e:
+        print(f"Merge products task failed: {str(e)}")
+        raise
+
+
+def load_final_products_task(**context):
+    """
+    Load final products task: Export final merged dataset with comprehensive reporting.
+    
+    This task calls the load_final_products.main() function to export the
+    final merged dataset to CSV with data dictionary and comprehensive reporting.
+    """
+    try:
+        # Get metadata from upstream task
+        merge_metadata = context['task_instance'].xcom_pull(task_ids='merge_products')
+        print(f"Loading final data from merge task: {merge_metadata}")
+        
+        final_report = load_final_products()
+        
+        # Log final load results
+        print("Load final products task completed successfully.")
+        print("Final Load Results:")
+        print(f"  Final products exported: {final_report.get('total_products', 0)}")
+        print(f"  Output file: {final_report.get('output_file', 'N/A')}")
+        print(f"  Data dictionary: {final_report.get('data_dictionary_file', 'N/A')}")
+        
+        # Return final metadata
+        return {
+            'status': 'success',
+            'final_products_count': final_report.get('total_products', 0),
+            'output_file': final_report.get('output_file', ''),
+            'data_dictionary_file': final_report.get('data_dictionary_file', ''),
+            'report_file': final_report.get('report_file', ''),
+            'timestamp': datetime.now().isoformat()
+        }
+        
+    except Exception as e:
+        print(f"Load final products task failed: {str(e)}")
+        raise
+
 
 
 # Define the tasks
@@ -245,22 +379,120 @@ validate_op = PythonOperator(
     """,
 )
 
-load_op = PythonOperator(
-    task_id='load',
-    python_callable=load_task,
+
+# Define the scraping tasks
+scrape_products_op = PythonOperator(
+    task_id='scrape_products',
+    python_callable=scrape_products_task,
     dag=dag,
     doc_md="""
-    ## Load Task
+    ## Scrape Products Task
     
-    Final checkpoint that verifies all output files are created successfully.
+    Scrapes product data from Webscraper.io test site and saves it as raw JSON.
     
-    **Inputs:**
-    - `data/validated_fakestore_products_latest.csv`
-    - `data/validation_report_latest.json`
+    **Outputs:**
+    - `data/raw_webscraper_products_<timestamp>.json`
+    - `data/raw_webscraper_products_latest.json`
     
-    **Requirements:** 5.1, 5.2, 5.3
+    **Requirements:** 1.1
     """,
 )
 
-# Set task dependencies: extract → transform → validate → load
-extract_op >> transform_op >> validate_op >> load_op
+transform_scraped_op = PythonOperator(
+    task_id='transform_scraped',
+    python_callable=transform_scraped_task,
+    dag=dag,
+    doc_md="""
+    ## Transform Scraped Task
+    
+    Cleans, normalizes, and standardizes the raw scraped product data.
+    
+    **Inputs:**
+    - `data/raw_webscraper_products_latest.json`
+    
+    **Outputs:**
+    - `data/cleaned_webscraper_products_<timestamp>.csv`
+    - `data/cleaned_webscraper_products_latest.csv`
+    
+    **Requirements:** 2.1, 2.2, 2.3
+    """,
+)
+
+validate_scraped_op = PythonOperator(
+    task_id='validate_scraped',
+    python_callable=validate_scraped_task,
+    dag=dag,
+    doc_md="""
+    ## Validate Scraped Task
+    
+    Performs data quality checks on cleaned scraped data and generates validation reports.
+    
+    **Inputs:**
+    - `data/cleaned_webscraper_products_latest.csv`
+    
+    **Outputs:**
+    - `data/validated_webscraper_products_<timestamp>.csv`
+    - `data/validated_webscraper_products_latest.csv`
+    - `data/scraped_validation_report_<timestamp>.json`
+    - `data/scraped_validation_report_latest.json`
+    
+    **Requirements:** 3.1, 3.2
+    """,
+)
+
+# Define the merging and final load tasks
+merge_products_op = PythonOperator(
+    task_id='merge_products',
+    python_callable=merge_products_task,
+    dag=dag,
+    doc_md="""
+    ## Merge Products Task
+    
+    Combines validated data from both API and scraping sources into a unified dataset.
+    
+    **Inputs:**
+    - `data/validated_fakestore_products_latest.csv`
+    - `data/validated_webscraper_products_latest.csv`
+    
+    **Outputs:**
+    - `data/merged_products_<timestamp>.csv`
+    - `data/merged_products_latest.csv`
+    - `data/merge_report_<timestamp>.json`
+    - `data/merge_report_latest.json`
+    
+    **Requirements:** 1.4, 2.4
+    """,
+)
+
+load_final_products_op = PythonOperator(
+    task_id='load_final_products',
+    python_callable=load_final_products_task,
+    dag=dag,
+    doc_md="""
+    ## Load Final Products Task
+    
+    Exports final merged dataset with comprehensive logging and data dictionary.
+    
+    **Inputs:**
+    - `data/merged_products_latest.csv`
+    
+    **Outputs:**
+    - `data/final_products_<timestamp>.csv`
+    - `data/final_products_latest.csv`
+    - `data/data_dictionary_<timestamp>.json`
+    - `data/data_dictionary_latest.json`
+    - `data/final_load_report_<timestamp>.json`
+    - `data/final_load_report_latest.json`
+    
+    **Requirements:** 4.1, 4.2, 4.3
+    """,
+)
+
+# Set task dependencies for API data pipeline: extract → transform → validate
+extract_op >> transform_op >> validate_op
+
+# Set task dependencies for scraping data pipeline: scrape_products → transform_scraped → validate_scraped
+scrape_products_op >> transform_scraped_op >> validate_scraped_op
+
+# Both validation tasks feed into merge_products, then load_final_products
+[validate_op, validate_scraped_op] >> merge_products_op >> load_final_products_op
