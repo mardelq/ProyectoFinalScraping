@@ -8,29 +8,42 @@ The e-commerce data pipeline is a batch processing system built on Apache Airflo
 
 ```mermaid
 graph TD
-    A[Web Scraper] --> C[Raw Data Storage]
-    B[FakeStore API] --> C
-    C --> D[Transform Task]
-    D --> E[Validate Task]
-    E --> F[Load Task]
-    F --> G[PostgreSQL]
-    F --> H[CSV Export]
+    A[Webscraper.io Scraper] --> C[Raw Scraped Data]
+    B[FakeStore API] --> D[Raw API Data]
     
-    subgraph "Airflow DAG"
-        I[Extract Task] --> J[Transform Task]
-        J --> K[Validate Task]
-        K --> L[Load Task]
+    C --> E[Transform Scraped]
+    D --> F[Transform API Data]
+    
+    E --> G[Validate Scraped]
+    F --> H[Validate API Data]
+    
+    G --> I[Merge Products]
+    H --> I
+    
+    I --> J[Load Final Products]
+    J --> K[PostgreSQL]
+    J --> L[Final CSV Export]
+    
+    subgraph "Airflow DAG Extended"
+        M[Scrape Products] --> N[Transform Scraped]
+        O[Extract FakeStore] --> P[Transform API]
+        N --> Q[Validate Scraped]
+        P --> R[Validate API]
+        Q --> S[Merge Products]
+        R --> S
+        S --> T[Load Final]
     end
     
     subgraph "Data Quality"
-        M[Great Expectations]
-        N[Data Quality Report]
+        U[Scraped Data Validation]
+        V[API Data Validation]
+        W[Merged Data Validation]
     end
     
     subgraph "Storage"
-        O[PostgreSQL Database]
-        P[CSV Files]
-        Q[Data Dictionary]
+        X[PostgreSQL Database]
+        Y[CSV Files]
+        Z[Data Dictionary]
     end
 ```
 
@@ -45,10 +58,11 @@ graph TD
 ### 1. Data Extraction Layer
 
 **Web Scraper Component**
-- Framework: BeautifulSoup4 + Requests
-- Target: E-commerce product pages
-- Output: Raw product data (name, price, category, description)
-- Error handling: Retry logic with exponential backoff
+- Framework: BeautifulSoup4 + Requests + Selenium (if needed)
+- Target: Webscraper.io test site product pages
+- Output: Raw scraped product data (name, price, category, description, image_url)
+- Error handling: Retry logic with exponential backoff, user-agent rotation
+- Rate limiting: Respectful scraping with delays between requests
 
 **API Client Component**
 - Target: FakeStore API (https://fakestoreapi.com/products)
@@ -57,9 +71,11 @@ graph TD
 - Authentication: None required for FakeStore API
 
 **Data Merger**
-- Combines scraped and API data
-- Handles schema differences
-- Generates unified data format
+- Combines validated scraped and API data
+- Handles schema differences between sources
+- Deduplicates products based on name/price similarity
+- Generates unified data format with source tracking
+- Ensures schema consistency across merged dataset
 
 ### 2. Data Transformation Layer
 

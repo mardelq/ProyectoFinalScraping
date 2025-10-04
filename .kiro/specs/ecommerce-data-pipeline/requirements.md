@@ -12,9 +12,10 @@ E-commerce data pipeline that extracts product data via web scraping and FakeSto
 
 #### Acceptance Criteria
 
-1. WHEN extraction runs THEN the system SHALL scrape product data from an e-commerce website
+1. WHEN extraction runs THEN the system SHALL scrape product data from Webscraper.io test site
 2. WHEN extraction runs THEN the system SHALL fetch data from FakeStore API
-3. WHEN extraction completes THEN the system SHALL combine both data sources
+3. WHEN extraction completes THEN the system SHALL process both data sources independently
+4. WHEN data processing completes THEN the system SHALL merge validated data from both sources
 
 ### Requirement 2
 
@@ -22,9 +23,10 @@ E-commerce data pipeline that extracts product data via web scraping and FakeSto
 
 #### Acceptance Criteria
 
-1. WHEN transformation runs THEN the system SHALL remove nulls and duplicates
-2. WHEN transformation runs THEN the system SHALL normalize prices to single currency
-3. WHEN transformation runs THEN the system SHALL standardize product categories
+1. WHEN transformation runs THEN the system SHALL remove nulls and duplicates from both data sources
+2. WHEN transformation runs THEN the system SHALL normalize prices to single currency for both sources
+3. WHEN transformation runs THEN the system SHALL standardize product categories using consistent schema
+4. WHEN merging data THEN the system SHALL deduplicate products across sources and ensure schema consistency
 
 ### Requirement 3
 
@@ -32,9 +34,10 @@ E-commerce data pipeline that extracts product data via web scraping and FakeSto
 
 #### Acceptance Criteria
 
-1. WHEN validation runs THEN the system SHALL verify prices > 0 and valid categories
-2. WHEN validation runs THEN the system SHALL generate data quality report using Great Expectations or Pandera
-3. IF validation fails THEN the system SHALL halt pipeline with alerts
+1. WHEN validation runs THEN the system SHALL verify prices > 0 and valid categories for both data sources
+2. WHEN validation runs THEN the system SHALL generate separate data quality reports for scraped and API data
+3. WHEN merging data THEN the system SHALL validate final merged dataset integrity
+4. IF validation fails THEN the system SHALL halt pipeline with alerts
 
 ### Requirement 4
 
@@ -42,8 +45,9 @@ E-commerce data pipeline that extracts product data via web scraping and FakeSto
 
 #### Acceptance Criteria
 
-1. WHEN loading runs THEN the system SHALL store data in PostgreSQL
-2. WHEN loading runs THEN the system SHALL export CSV backup and data dictionary
+1. WHEN loading runs THEN the system SHALL store merged final dataset in PostgreSQL
+2. WHEN loading runs THEN the system SHALL export final merged CSV backup and data dictionary
+3. WHEN loading completes THEN the system SHALL provide logging and reporting on final dataset
 
 ### Requirement 5
 
@@ -51,9 +55,10 @@ E-commerce data pipeline that extracts product data via web scraping and FakeSto
 
 #### Acceptance Criteria
 
-1. WHEN pipeline runs THEN the system SHALL execute 4 chained tasks: extract → transform → validate → load
-2. WHEN tasks run THEN the system SHALL enforce dependencies and provide execution logs
+1. WHEN pipeline runs THEN the system SHALL execute expanded workflow: scrape products → transform scraped → validate scraped → merge products → load final
+2. WHEN tasks run THEN the system SHALL enforce dependencies and provide execution logs for all tasks
 3. IF task fails THEN the system SHALL halt and allow retry
+4. WHEN pipeline completes THEN the system SHALL provide comprehensive execution reporting
 
 ### Requirement 6
 
