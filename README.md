@@ -1,25 +1,37 @@
 # E-commerce Data Pipeline
 
-A comprehensive data pipeline built with Apache Airflow that extracts, transforms, validates, and loads e-commerce product data from the FakeStore API. The pipeline includes data quality validation, error handling, and containerized deployment for reliable data processing.
+A comprehensive data pipeline built with Apache Airflow that extracts, transforms, validates, and loads e-commerce product data from multiple sources including the FakeStore API and web scraping. The pipeline merges data from both sources, includes data quality validation, error handling, and containerized deployment for reliable data processing.
 
 ## 🏗️ Architecture Overview
 
-The pipeline follows a modern ETL (Extract, Transform, Load) architecture with data quality gates:
+The pipeline follows a modern ETL (Extract, Transform, Load) architecture with dual data sources and data quality gates:
 
 ```
-┌─────────────────┐    ┌──────────────────┐    ┌─────────────────┐    ┌─────────────────┐
-│   Extract       │    │   Transform      │    │   Validate      │    │     Load        │
-│                 │    │                  │    │                 │    │                 │
-│ • FakeStore API │───▶│ • Clean data     │───▶│ • Quality checks│───▶│ • Save CSV      │
-│ • Save raw JSON │    │ • Normalize      │    │ • Generate      │    │ • Create report │
-│                 │    │ • Standardize    │    │   reports       │    │                 │
-└─────────────────┘    └──────────────────┘    └─────────────────┘    └─────────────────┘
+┌─────────────────┐    ┌──────────────────┐    ┌─────────────────┐
+│   API Pipeline  │    │   Transform      │    │   Validate      │
+│                 │    │                  │    │                 │
+│ • FakeStore API │───▶│ • Clean data     │───▶│ • Quality checks│───┐
+│ • Save raw JSON │    │ • Normalize      │    │ • Generate      │   │
+│                 │    │ • Standardize    │    │   reports       │   │
+└─────────────────┘    └──────────────────┘    └─────────────────┘   │
+                                                                      │
+┌─────────────────┐    ┌──────────────────┐    ┌─────────────────┐   │   ┌─────────────────┐    ┌─────────────────┐
+│ Scraping Pipeline│    │   Transform      │    │   Validate      │   │   │  Merge Products │    │  Final Load     │
+│                 │    │                  │    │                 │   │   │                 │    │                 │
+│ • Web Scraping  │───▶│ • Clean data     │───▶│ • Quality checks│───┼──▶│ • Combine data  │───▶│ • Export CSV    │
+│ • Save raw JSON │    │ • Normalize      │    │ • Generate      │   │   │ • Remove dupes  │    │ • Data dict     │
+│                 │    │ • Standardize    │    │   reports       │   │   │ • Create report │    │ • Final report  │
+└─────────────────┘    └──────────────────┘    └─────────────────┘   │   └─────────────────┘    └─────────────────┘
+                                                                      │
+                                                                      └───────────────────────────────────────────┘
 ```
 
 ### Key Components
 
 - **Apache Airflow**: Orchestrates the entire pipeline with task dependencies and monitoring
-- **FakeStore API**: External data source providing product information
+- **FakeStore API**: External API data source providing product information
+- **Web Scraping**: Webscraper.io test site for additional product data
+- **Data Merging**: Combines and deduplicates data from multiple sources
 - **Data Validation**: Quality checks using configurable validation rules
 - **Docker**: Containerized deployment for consistent environments
 - **PostgreSQL**: Metadata storage for Airflow
@@ -32,15 +44,29 @@ ecommerce-data-pipeline/
 │   ├── ecommerce_data_pipeline.py  # Main pipeline DAG
 │   └── README.md                   # DAG documentation
 ├── src/                            # Python source code
-│   ├── extract_fakestore.py        # Data extraction logic
-│   ├── transform_data.py           # Data transformation logic
-│   ├── validate_data.py            # Data validation logic
+│   ├── extract_fakestore.py        # API data extraction logic
+│   ├── scrape_webscraper_io.py     # Web scraping logic
+│   ├── transform_data.py           # API data transformation logic
+│   ├── transform_scraped_data.py   # Scraped data transformation logic
+│   ├── validate_data.py            # API data validation logic
+│   ├── validate_scraped_data.py    # Scraped data validation logic
+│   ├── merge_products.py           # Data merging and deduplication
+│   ├── load_final_products.py      # Final data export and reporting
 │   └── test_*.py                   # Unit tests
 ├── data/                           # Data storage
-│   ├── raw_*.json                  # Raw extracted data
-│   ├── cleaned_*.csv               # Transformed data
-│   ├── validated_*.csv             # Final validated data
-│   └── validation_report_*.json    # Quality reports
+│   ├── raw_fakestore_*.json        # Raw API data
+│   ├── raw_webscraper_*.json       # Raw scraped data
+│   ├── cleaned_fakestore_*.csv     # Transformed API data
+│   ├── cleaned_webscraper_*.csv    # Transformed scraped data
+│   ├── validated_fakestore_*.csv   # Validated API data
+│   ├── validated_webscraper_*.csv  # Validated scraped data
+│   ├── merged_products_*.csv       # Merged data from both sources
+│   ├── final_products_*.csv        # Final exported dataset
+│   ├── validation_report_*.json    # API validation reports
+│   ├── scraped_validation_*.json   # Scraping validation reports
+│   ├── merge_report_*.json         # Data merging reports
+│   ├── final_load_report_*.json    # Final load reports
+│   └── data_dictionary_*.json      # Data schema documentation
 ├── config/                         # Airflow configuration
 ├── logs/                           # Execution logs
 ├── plugins/                        # Custom Airflow plugins
@@ -123,24 +149,48 @@ Once the services are running, open your browser and navigate to:
 
 ### 3. Pipeline Execution Flow
 
-The pipeline executes four sequential tasks:
+The pipeline executes two parallel data streams that converge into a final merged dataset:
 
+#### API Data Stream:
 1. **Extract** (⬇️): Fetches product data from FakeStore API
    - Duration: ~30 seconds
    - Output: `data/raw_fakestore_products_latest.json`
 
-2. **Transform** (🔄): Cleans and normalizes the data
+2. **Transform** (🔄): Cleans and normalizes the API data
    - Duration: ~15 seconds  
    - Output: `data/cleaned_fakestore_products_latest.csv`
 
-3. **Validate** (✅): Performs quality checks
+3. **Validate** (✅): Performs quality checks on API data
    - Duration: ~10 seconds
    - Output: `data/validated_fakestore_products_latest.csv`
    - Output: `data/validation_report_latest.json`
 
-4. **Load** (💾): Final verification and logging
+#### Web Scraping Data Stream:
+1. **Scrape Products** (🕷️): Scrapes product data from Webscraper.io
+   - Duration: ~45 seconds
+   - Output: `data/raw_webscraper_products_latest.json`
+
+2. **Transform Scraped** (🔄): Cleans and normalizes the scraped data
+   - Duration: ~20 seconds
+   - Output: `data/cleaned_webscraper_products_latest.csv`
+
+3. **Validate Scraped** (✅): Performs quality checks on scraped data
+   - Duration: ~15 seconds
+   - Output: `data/validated_webscraper_products_latest.csv`
+   - Output: `data/scraped_validation_report_latest.json`
+
+#### Data Merging and Final Load:
+4. **Merge Products** (🔗): Combines data from both sources
+   - Duration: ~10 seconds
+   - Input: Both validated datasets
+   - Output: `data/merged_products_latest.csv`
+   - Output: `data/merge_report_latest.json`
+
+5. **Load Final Products** (💾): Exports final dataset with documentation
    - Duration: ~5 seconds
-   - Confirms all files are created successfully
+   - Output: `data/final_products_latest.csv`
+   - Output: `data/data_dictionary_latest.json`
+   - Output: `data/final_load_report_latest.json`
 
 ### 4. Monitoring and Logs
 
@@ -151,22 +201,49 @@ The pipeline executes four sequential tasks:
 
 ## 📊 Data Flow and Outputs
 
-### Input Data Source
-- **FakeStore API**: https://fakestoreapi.com/products
+### Input Data Sources
+
+#### FakeStore API
+- **URL**: https://fakestoreapi.com/products
 - **Format**: JSON with product information (id, title, price, category, description, image)
 - **Volume**: ~20 products (sample dataset)
+- **Update Frequency**: Static dataset
+
+#### Web Scraping (Webscraper.io)
+- **URL**: https://webscraper.io/test-sites/e-commerce/allinone
+- **Format**: HTML scraped and converted to JSON
+- **Fields**: Product name, price, description, image, category
+- **Volume**: ~50+ products (varies by site content)
+- **Update Frequency**: Dynamic content
 
 ### Data Transformations
-1. **Cleaning**: Remove null values, trim whitespace
-2. **Normalization**: Standardize price formats, convert to USD
-3. **Standardization**: Map categories to consistent taxonomy
-4. **Validation**: Check data types, ranges, and business rules
+1. **Cleaning**: Remove null values, trim whitespace, handle missing data
+2. **Normalization**: Standardize price formats, convert to USD, normalize text
+3. **Standardization**: Map categories to consistent taxonomy, unify product names
+4. **Validation**: Check data types, ranges, and business rules for both sources
+5. **Merging**: Combine datasets, remove duplicates, resolve conflicts
+6. **Final Processing**: Create unified schema, generate data dictionary
 
 ### Output Files
+
+#### API Data Pipeline
 - **Raw Data**: `data/raw_fakestore_products_YYYYMMDD_HHMMSS.json`
 - **Cleaned Data**: `data/cleaned_fakestore_products_YYYYMMDD_HHMMSS.csv`
 - **Validated Data**: `data/validated_fakestore_products_YYYYMMDD_HHMMSS.csv`
 - **Quality Report**: `data/validation_report_YYYYMMDD_HHMMSS.json`
+
+#### Web Scraping Pipeline
+- **Raw Scraped Data**: `data/raw_webscraper_products_YYYYMMDD_HHMMSS.json`
+- **Cleaned Scraped Data**: `data/cleaned_webscraper_products_YYYYMMDD_HHMMSS.csv`
+- **Validated Scraped Data**: `data/validated_webscraper_products_YYYYMMDD_HHMMSS.csv`
+- **Scraping Quality Report**: `data/scraped_validation_report_YYYYMMDD_HHMMSS.json`
+
+#### Merged and Final Data
+- **Merged Dataset**: `data/merged_products_YYYYMMDD_HHMMSS.csv`
+- **Final Dataset**: `data/final_products_YYYYMMDD_HHMMSS.csv`
+- **Merge Report**: `data/merge_report_YYYYMMDD_HHMMSS.json`
+- **Final Load Report**: `data/final_load_report_YYYYMMDD_HHMMSS.json`
+- **Data Dictionary**: `data/data_dictionary_YYYYMMDD_HHMMSS.json`
 - **Latest Versions**: Files with `_latest` suffix for easy access
 
 ## 🔧 Configuration
@@ -177,11 +254,24 @@ The pipeline executes four sequential tasks:
 - **Manual**: Trigger runs anytime via Airflow UI
 
 ### Data Validation Rules
-Current validation checks in `src/validate_data.py`:
+
+#### API Data Validation (`src/validate_data.py`)
 - Price must be greater than 0
 - Required fields: id, title, price, category
 - Category must be from predefined list
 - Title length between 1-200 characters
+
+#### Scraped Data Validation (`src/validate_scraped_data.py`)
+- Price must be greater than 0 and properly formatted
+- Required fields: name, price, description
+- Product name length between 1-300 characters
+- Description must not be empty
+
+#### Merge Validation (`src/merge_products.py`)
+- Duplicate detection based on product similarity
+- Price consistency checks across sources
+- Category mapping validation
+- Data completeness verification
 
 ### Environment Variables
 Key settings in `.env` file:
@@ -204,16 +294,30 @@ docker-compose exec airflow-webserver python -m pytest src/test_extract_fakestor
 ```
 
 ### Adding New Validation Rules
-1. Edit `src/validate_data.py`
-2. Add validation logic in the `validate_product()` function
-3. Update tests in `src/test_validate_data.py`
+1. Edit the appropriate validation file:
+   - `src/validate_data.py` for API data
+   - `src/validate_scraped_data.py` for scraped data
+   - `src/merge_products.py` for merge validation
+2. Add validation logic in the respective `validate_product()` function
+3. Update corresponding test files (`src/test_*.py`)
 4. Restart Airflow services: `docker-compose restart`
 
 ### Modifying Data Sources
+
+#### For API Data Sources
 1. Update extraction logic in `src/extract_fakestore.py`
 2. Adjust transformation rules in `src/transform_data.py`
 3. Update validation schema in `src/validate_data.py`
-4. Test changes and update documentation
+
+#### For Web Scraping Sources
+1. Update scraping logic in `src/scrape_webscraper_io.py`
+2. Adjust transformation rules in `src/transform_scraped_data.py`
+3. Update validation schema in `src/validate_scraped_data.py`
+
+#### For Data Merging
+1. Update merge logic in `src/merge_products.py`
+2. Adjust final loading in `src/load_final_products.py`
+3. Test changes and update documentation
 
 ## 📈 Monitoring and Troubleshooting
 
@@ -237,10 +341,12 @@ ports:
 sudo chown -R $USER:$USER logs config plugins data
 ```
 
-**3. Pipeline fails with API errors**
+**3. Pipeline fails with data source errors**
 - Check internet connection
 - Verify FakeStore API is accessible: https://fakestoreapi.com/products
+- Verify Webscraper.io test site is accessible: https://webscraper.io/test-sites/e-commerce/allinone
 - Review task logs in Airflow UI for detailed error messages
+- Check for website structure changes that might break scraping
 
 **4. Out of memory errors**
 - Increase Docker memory allocation to 4GB+
@@ -306,6 +412,7 @@ ls -la data/
 
 ---
 
-**Pipeline Status**: ✅ Production Ready  
+**Pipeline Status**: ✅ Production Ready with Multi-Source Data Integration  
+**Features**: API Extraction, Web Scraping, Data Merging, Quality Validation  
 **Last Updated**: October 2025  
 **Maintainer**: Data Engineering Team
